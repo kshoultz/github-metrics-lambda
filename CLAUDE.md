@@ -1,0 +1,63 @@
+# CLAUDE.md
+
+## Project Overview
+
+TypeScript and Python Lambda functions that fetch GitHub Copilot organization metrics via the REST API. Both implementations produce identical JSON output. This is a **seat-based** system (not token-based).
+
+## Architecture
+
+- **TypeScript Lambda** (`src/`): Node.js 18, esbuild bundled, zero runtime deps (native fetch)
+- **Python Lambda** (`python/src/`): Python 3.11, zero runtime deps (urllib.request, concurrent.futures)
+- **Deployment**: LocalStack via Docker (primary), AWS Lambda (production)
+
+## Critical Rules
+
+### Zero Runtime Dependencies
+Both implementations use only standard library. No npm packages in production. No pip packages in production. This is non-negotiable.
+
+### Output Parity
+Both implementations MUST produce identical JSON output for the same input. If you change the response shape in one, change it in both. Tests use identical mock data — keep them in sync.
+
+### Seat-Based Metrics (NOT Token-Based)
+GitHub Copilot uses per-seat licensing, not token-based billing. "Capacity" tracks seat assignments, not token limits. Cost is calculated as `per_seat_price * assigned_seats * (days_elapsed / days_total)`. Do not add token-tracking fields.
+
+### API Specifics
+- GitHub API version header: `X-GitHub-Api-Version: 2022-11-28`
+- Copilot metrics endpoint returns an array (not wrapped in `data`)
+- Members endpoint returns an array (not wrapped in `data`)
+- Seats endpoint is paginated with `per_page` and `page` params, response has `total_seats` and `seats` array
+- Copilot metrics have ~24h data freshness lag — today's data may be incomplete
+
+### Pagination
+Seats and members endpoints are paginated (100 per page). Always fetch all pages. Members pagination: keep fetching until you get fewer than 100 results.
+
+### Rounding Parity
+Python's `round()` uses banker's rounding. JavaScript's `Math.round()` uses round-half-up. The Python code uses custom rounding (`math.floor(n * K + 0.5) / K`) to match JS behavior. Do not replace this with Python's built-in `round()`.
+
+### ISO Datetime Format
+JavaScript `toISOString()` produces `YYYY-MM-DDTHH:MM:SS.mmmZ` (3-digit ms, Z suffix). Python `isoformat()` produces a different format. The Python code uses `_format_iso_utc()` to match JS output. Do not replace this with `datetime.isoformat()`.
+
+## Testing
+
+- **TypeScript**: vitest (`npm test`)
+- **Python**: pytest (`cd python && python -m pytest`)
+- **Docker** (preferred): `docker compose --profile test up test-ts test-python`
+- Both test suites must have identical test cases with identical mock data
+
+## Docker is Primary
+
+`docker compose up` builds, deploys, and invokes both lambdas. No host dependencies beyond Docker. The host-based scripts (`scripts/deploy-local.sh`, `python/scripts/deploy-local.sh`) are secondary and require Node.js, Python, and AWS CLI installed locally.
+
+## Deploy Scripts
+
+All deploy scripts use `aws --endpoint-url` to talk to LocalStack. Do NOT use `awslocal` — it's an extra dependency that most developers won't have.
+
+## Don't
+
+- Don't add runtime dependencies
+- Don't commit `.env` files
+- Don't change one implementation without updating the other
+- Don't use Python's `round()` for financial or percentage calculations
+- Don't use `awslocal` in scripts
+- Don't add token-tracking fields — this is seat-based, not token-based
+- Don't assume today's metrics are complete — GitHub has ~24h lag
